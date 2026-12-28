@@ -1,10 +1,18 @@
 use crate::{
-    board::Board,
+    board::{Board, Square},
     finder::{self, Detection},
 };
 use gtk4::{self as gtk, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 struct RenderState {
     board: Board,
@@ -18,17 +26,37 @@ enum Mode {
     MotionTest,
 }
 
-pub fn run_live(print_squares: bool) {
-    run(Mode::Live, print_squares);
+/// Keeps the background overlay alive. Dropping it stops the overlay.
+pub struct Overlay {
+    stopped: Arc<AtomicBool>,
 }
 
-pub fn test_motion(print_squares: bool) {
-    run(Mode::MotionTest, print_squares);
+impl Drop for Overlay {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::Release);
+    }
 }
 
-/// Show a visible outline without requiring a detected chessboard.
+/// Start tracking without blocking the caller.
+pub fn start(squares: Vec<Square>) -> Overlay {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let thread_stop = Arc::clone(&stopped);
+    std::thread::spawn(move || run(Mode::Live, squares, thread_stop));
+    Overlay { stopped }
+}
+
+#[allow(dead_code)]
+pub fn test_motion(squares: Vec<Square>) {
+    run(Mode::MotionTest, squares, Arc::new(AtomicBool::new(false)));
+}
+
+#[allow(dead_code)]
 pub fn test_overlay() {
-    run(Mode::StaticTest, false);
+    run(
+        Mode::StaticTest,
+        Vec::new(),
+        Arc::new(AtomicBool::new(false)),
+    );
 }
 
 fn find_monitor(display: &gtk::gdk::Display, output: Option<&str>) -> Option<gtk::gdk::Monitor> {
@@ -38,7 +66,7 @@ fn find_monitor(display: &gtk::gdk::Display, output: Option<&str>) -> Option<gtk
         .find(|monitor| output.is_none_or(|name| monitor.connector().as_deref() == Some(name)))
 }
 
-fn run(mode: Mode, print_squares: bool) {
+fn run(mode: Mode, squares: Vec<Square>, stopped: Arc<AtomicBool>) {
     // Layer shell requires a native Wayland surface, even when DISPLAY is set.
     gtk::gdk::set_allowed_backends("wayland");
     let app = gtk::Application::builder()
@@ -133,12 +161,22 @@ fn run(mode: Mode, print_squares: bool) {
         } else {
             finder::start_tracking()
         };
+        let squares = squares.clone();
+        let stopped = Arc::clone(&stopped);
+        let app = app.clone();
         let hold = app.hold();
         let mut previous: Option<Detection> = None;
         let mut current_output: Option<String> = None;
         gtk::glib::timeout_add_local(Duration::from_millis(50), move || {
             // Keep the application alive while the board is absent and the window is hidden.
             let _hold = &hold;
+            if stopped.load(Ordering::Acquire) {
+                for square in &squares {
+                    square.update(None);
+                }
+                app.quit();
+                return gtk::glib::ControlFlow::Break;
+            }
             let mut latest = None;
             while let Ok(detection) = receiver.try_recv() {
                 latest = Some(detection);
@@ -146,6 +184,11 @@ fn run(mode: Mode, print_squares: bool) {
             let Some(detection) = latest else {
                 return gtk::glib::ControlFlow::Continue;
             };
+            if let Some(found) = detection.as_ref() {
+                for square in &squares {
+                    square.update(Some(&found.board));
+                }
+            }
             if detection == previous {
                 return gtk::glib::ControlFlow::Continue;
             }
@@ -164,23 +207,6 @@ fn run(mode: Mode, print_squares: bool) {
                         win.set_monitor(Some(&monitor));
                         current_output = Some(found.output.clone());
                     }
-                    println!(
-                        "Board corners on {}: {:?}",
-                        found.output, found.board.corners
-                    );
-                    if print_squares {
-                        for square in &found.board.squares {
-                            println!(
-                                "{}{}: dl={:?} dr={:?} tl={:?} tr={:?}",
-                                square.file,
-                                square.rank,
-                                square.dlc,
-                                square.drc,
-                                square.tlc,
-                                square.trc
-                            );
-                        }
-                    }
                     *state.borrow_mut() = Some(RenderState {
                         board: found.board.clone(),
                         image_size: found.image_size,
@@ -189,8 +215,8 @@ fn run(mode: Mode, print_squares: bool) {
                     area.queue_draw();
                 }
                 None => {
-                    if previous.is_some() {
-                        println!("Board lost; waiting for detection.");
+                    for square in &squares {
+                        square.update(None);
                     }
                     win.set_visible(false);
                     *state.borrow_mut() = None;

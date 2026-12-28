@@ -20,6 +20,96 @@ pub struct Position {
     pub piece: Option<Piece>,
 }
 
+use tokio::sync::watch;
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Coordinates {
+    #[allow(dead_code)]
+    tlc: [i32; 2],
+    trc: [i32; 2],
+    dlc: [i32; 2],
+    drc: [i32; 2],
+}
+
+/// Clones share live coordinates with the background tracker.
+#[derive(Debug, Clone)]
+pub struct Square {
+    pub name: String,
+    coordinates: watch::Sender<Option<Coordinates>>,
+}
+
+impl Square {
+    pub fn new(name: &str) -> Self {
+        let name = name.to_ascii_lowercase();
+        let bytes = name.as_bytes();
+        assert!(
+            bytes.len() == 2
+                && (b'a'..=b'h').contains(&bytes[0])
+                && (b'1'..=b'8').contains(&bytes[1]),
+            "Square must be a name from a1 to h8"
+        );
+        let (coordinates, _) = watch::channel(None);
+        Self { name, coordinates }
+    }
+
+    fn coordinates(&self) -> Coordinates {
+        self.coordinates.borrow().unwrap_or_default()
+    }
+
+    /// The latest top-left coordinate, or [0, 0] before detection.
+    #[allow(dead_code)]
+    pub fn tlc(&self) -> [i32; 2] {
+        self.coordinates().tlc
+    }
+    #[allow(dead_code)]
+    pub fn trc(&self) -> [i32; 2] {
+        self.coordinates().trc
+    }
+    #[allow(dead_code)]
+    pub fn dlc(&self) -> [i32; 2] {
+        self.coordinates().dlc
+    }
+    #[allow(dead_code)]
+    pub fn drc(&self) -> [i32; 2] {
+        self.coordinates().drc
+    }
+
+    #[allow(dead_code)]
+    pub fn is_detected(&self) -> bool {
+        self.coordinates.borrow().is_some()
+    }
+
+    /// Wait asynchronously until this square has coordinates.
+    #[allow(dead_code)]
+    pub async fn wait_until_detected(&self) {
+        let mut receiver = self.coordinates.subscribe();
+        loop {
+            if receiver.borrow_and_update().is_some() {
+                return;
+            }
+            if receiver.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
+    pub(crate) fn update(&self, board: Option<&Board>) {
+        let position = board.and_then(|board| {
+            board
+                .squares
+                .iter()
+                .find(|position| position.file == self.name[..1] && position.rank == self.name[1..])
+        });
+        let coordinates = position.map(|position| Coordinates {
+            tlc: position.tlc,
+            trc: position.trc,
+            dlc: position.dlc,
+            drc: position.drc,
+        });
+        self.coordinates.send_replace(coordinates);
+    }
+}
+
 /// Coordinates are relative to the captured output, in screenshot pixels.
 /// The board is assumed to have a1 at the bottom left.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,13 +133,27 @@ impl Board {
                 let top = (7 - rank) as f64 / 8.0;
                 let bottom = (8 - rank) as f64 / 8.0;
                 let round = |p: [f64; 2]| [p[0].round() as i32, p[1].round() as i32];
+                // Return points one pixel inward from each square's
+                // one-pixel outline. Right and bottom grid bounds are exclusive.
+                let mut tlc = round(board.point(left, top));
+                let mut trc = round(board.point(right, top));
+                let mut dlc = round(board.point(left, bottom));
+                let mut drc = round(board.point(right, bottom));
+                tlc[0] += 1;
+                tlc[1] += 1;
+                trc[0] -= 2;
+                trc[1] += 1;
+                dlc[0] += 1;
+                dlc[1] -= 2;
+                drc[0] -= 2;
+                drc[1] -= 2;
                 board.squares.push(Position {
                     file: char::from(b'a' + file).to_string(),
                     rank: (rank + 1).to_string(),
-                    dlc: round(board.point(left, bottom)),
-                    drc: round(board.point(right, bottom)),
-                    tlc: round(board.point(left, top)),
-                    trc: round(board.point(right, top)),
+                    dlc,
+                    drc,
+                    tlc,
+                    trc,
                     piece: None,
                 });
             }
@@ -86,18 +190,65 @@ impl Board {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn waiting_square_receives_shared_coordinates() {
+        let square = Square::new("e4");
+        let tracker_square = square.clone();
+        let task = tokio::spawn(async move {
+            tracker_square.update(Some(&Board::from_corners([
+                [0, 0],
+                [0, 80],
+                [80, 80],
+                [80, 0],
+            ])));
+        });
+        tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            square.wait_until_detected(),
+        )
+        .await
+        .unwrap();
+        task.await.unwrap();
+        assert_eq!(square.tlc(), [41, 41]);
+    }
+
+    #[test]
+    fn selected_square_updates_and_clears() {
+        let square = Square::new("e4");
+        let tracker_square = square.clone();
+        assert!(!square.is_detected());
+        let board = Board::from_corners([[0, 0], [0, 80], [80, 80], [80, 0]]);
+        tracker_square.update(Some(&board));
+        assert_eq!(square.tlc(), [41, 41]);
+        let moved = Board::from_corners([[10, 20], [10, 100], [90, 100], [90, 20]]);
+        tracker_square.update(Some(&moved));
+        assert_eq!(square.tlc(), [51, 61]);
+        tracker_square.update(None);
+        assert!(!square.is_detected());
+    }
+
     #[test]
     fn squares_follow_board_size_and_location() {
         let board = Board::from_corners([[10, 20], [10, 100], [90, 100], [90, 20]]);
         assert_eq!(board.squares.len(), 64);
         let a1 = &board.squares[0];
         assert_eq!((&a1.file[..], &a1.rank[..]), ("a", "1"));
-        assert_eq!(a1.dlc, [10, 100]);
-        assert_eq!(a1.trc, [20, 90]);
+        assert_eq!(a1.dlc, [11, 98]);
+        assert_eq!(a1.trc, [18, 91]);
         let h8 = &board.squares[63];
         assert_eq!((&h8.file[..], &h8.rank[..]), ("h", "8"));
-        assert_eq!(h8.tlc, [80, 20]);
-        assert_eq!(h8.drc, [90, 30]);
+        assert_eq!(h8.tlc, [81, 21]);
+        assert_eq!(h8.drc, [88, 28]);
+    }
+
+    #[test]
+    fn square_corners_are_one_pixel_inside_the_outline() {
+        let board = Board::from_corners([[447, 124], [447, 988], [1311, 988], [1311, 124]]);
+        assert_eq!(board.squares[0].dlc, [448, 986]);
+        assert_eq!(board.squares[8].dlc, [448, 878]);
+        assert_eq!(board.squares[16].dlc, [448, 770]);
+        assert_eq!(board.squares[24].dlc, [448, 662]);
+        assert_eq!(board.squares[0].drc, [553, 986]);
     }
 
     #[test]
@@ -107,7 +258,7 @@ mod tests {
             board.outline_corners(),
             [[10.5, 7.5], [10.5, 654.5], [657.5, 654.5], [657.5, 7.5]]
         );
-        assert_eq!(board.squares[0].trc, [91, 574]);
+        assert_eq!(board.squares[0].trc, [89, 575]);
     }
 
     #[test]

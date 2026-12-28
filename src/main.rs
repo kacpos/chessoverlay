@@ -2,15 +2,25 @@ mod board;
 mod drawing;
 mod finder;
 
-fn main() {
-    if std::env::args().any(|arg| arg == "--test-overlay") {
-        drawing::test_overlay();
-        return;
+use board::Square;
+
+#[tokio::main]
+async fn main() {
+    let squares = vec![
+        Square::new("a1"),
+        Square::new("a2"),
+        Square::new("a3"),
+        Square::new("a4"),
+    ];
+
+    let _overlay = drawing::start(squares.clone());
+
+    for square in &squares {
+        square.wait_until_detected().await;
+        println!("{:?}", square.dlc());
     }
-    let print_squares = std::env::args().any(|arg| arg == "--print-coordinates");
-    if std::env::args().any(|arg| arg == "--test-motion") {
-        drawing::test_motion(print_squares);
-    } else {
-        drawing::run_live(print_squares);
-    }
+
+    tokio::signal::ctrl_c()
+        .await
+        .expect("Failed to wait for Ctrl+C");
 }
