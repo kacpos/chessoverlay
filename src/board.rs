@@ -133,20 +133,16 @@ impl Board {
                 let top = (7 - rank) as f64 / 8.0;
                 let bottom = (8 - rank) as f64 / 8.0;
                 let round = |p: [f64; 2]| [p[0].round() as i32, p[1].round() as i32];
-                // Return points one pixel inward from each square's
-                // one-pixel outline. Right and bottom grid bounds are exclusive.
-                let mut tlc = round(board.point(left, top));
+                // Square corners are the outermost pixels of the square.
+                // Right and bottom grid boundaries are exclusive.
+                let tlc = round(board.point(left, top));
                 let mut trc = round(board.point(right, top));
                 let mut dlc = round(board.point(left, bottom));
                 let mut drc = round(board.point(right, bottom));
-                tlc[0] += 1;
-                tlc[1] += 1;
-                trc[0] -= 2;
-                trc[1] += 1;
-                dlc[0] += 1;
-                dlc[1] -= 2;
-                drc[0] -= 2;
-                drc[1] -= 2;
+                trc[0] -= 1;
+                dlc[1] -= 1;
+                drc[0] -= 1;
+                drc[1] -= 1;
                 board.squares.push(Position {
                     file: char::from(b'a' + file).to_string(),
                     rank: (rank + 1).to_string(),
@@ -209,7 +205,7 @@ mod tests {
         .await
         .unwrap();
         task.await.unwrap();
-        assert_eq!(square.tlc(), [41, 41]);
+        assert_eq!(square.tlc(), [40, 40]);
     }
 
     #[test]
@@ -219,10 +215,10 @@ mod tests {
         assert!(!square.is_detected());
         let board = Board::from_corners([[0, 0], [0, 80], [80, 80], [80, 0]]);
         tracker_square.update(Some(&board));
-        assert_eq!(square.tlc(), [41, 41]);
+        assert_eq!(square.tlc(), [40, 40]);
         let moved = Board::from_corners([[10, 20], [10, 100], [90, 100], [90, 20]]);
         tracker_square.update(Some(&moved));
-        assert_eq!(square.tlc(), [51, 61]);
+        assert_eq!(square.tlc(), [50, 60]);
         tracker_square.update(None);
         assert!(!square.is_detected());
     }
@@ -233,22 +229,23 @@ mod tests {
         assert_eq!(board.squares.len(), 64);
         let a1 = &board.squares[0];
         assert_eq!((&a1.file[..], &a1.rank[..]), ("a", "1"));
-        assert_eq!(a1.dlc, [11, 98]);
-        assert_eq!(a1.trc, [18, 91]);
+        assert_eq!(a1.dlc, [10, 99]);
+        assert_eq!(a1.trc, [19, 90]);
         let h8 = &board.squares[63];
         assert_eq!((&h8.file[..], &h8.rank[..]), ("h", "8"));
-        assert_eq!(h8.tlc, [81, 21]);
-        assert_eq!(h8.drc, [88, 28]);
+        assert_eq!(h8.tlc, [80, 20]);
+        assert_eq!(h8.drc, [89, 29]);
     }
 
     #[test]
-    fn square_corners_are_one_pixel_inside_the_outline() {
+    fn square_corners_are_outermost_pixels() {
         let board = Board::from_corners([[447, 124], [447, 988], [1311, 988], [1311, 124]]);
-        assert_eq!(board.squares[0].dlc, [448, 986]);
-        assert_eq!(board.squares[8].dlc, [448, 878]);
-        assert_eq!(board.squares[16].dlc, [448, 770]);
-        assert_eq!(board.squares[24].dlc, [448, 662]);
-        assert_eq!(board.squares[0].drc, [553, 986]);
+        assert_eq!(board.squares[0].dlc, [447, 987]);
+        assert_eq!(board.squares[8].dlc, [447, 879]);
+        assert_eq!(board.squares[16].dlc, [447, 771]);
+        assert_eq!(board.squares[24].dlc, [447, 663]);
+        assert_eq!(board.squares[0].drc, [554, 987]);
+        assert_eq!(board.squares[9].dlc, [555, 879]);
     }
 
     #[test]
@@ -258,7 +255,7 @@ mod tests {
             board.outline_corners(),
             [[10.5, 7.5], [10.5, 654.5], [657.5, 654.5], [657.5, 7.5]]
         );
-        assert_eq!(board.squares[0].trc, [89, 575]);
+        assert_eq!(board.squares[0].trc, [90, 574]);
     }
 
     #[test]

@@ -222,7 +222,7 @@ mod pixel_tests {
             Some([[10, 7], [10, 655], [658, 655], [658, 7]])
         );
         let board = Board::from_corners(find_corners(&image, [48, 46, 43], [94, 7]).unwrap());
-        assert_eq!(board.squares[0].trc, [89, 575]);
-        assert_eq!(board.squares[63].drc, [656, 86]);
+        assert_eq!(board.squares[0].trc, [90, 574]);
+        assert_eq!(board.squares[63].drc, [657, 87]);
     }
 }

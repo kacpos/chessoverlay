@@ -17,7 +17,7 @@ async fn main() {
 
     for square in &squares {
         square.wait_until_detected().await;
-        println!("{:?}", square.dlc());
+        println!("{}: {:?}", square.name, square.tlc());
     }
 
     tokio::signal::ctrl_c()
