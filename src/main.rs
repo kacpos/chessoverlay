@@ -2,22 +2,25 @@ mod board;
 mod drawing;
 mod finder;
 
-use board::Square;
+use board::{Piece, Square};
 
 #[tokio::main]
 async fn main() {
-    let squares = vec![
-        Square::new("a1"),
-        Square::new("b2"),
-        Square::new("c3"),
-        Square::new("d4"),
-    ];
+    let mut squares = vec![];
+
+    let mut a1 = Square::new("a1");
+    a1.piece = Some(Piece::Rook);
+    squares.push(a1);
+
+    let mut f5 = Square::new("f5");
+    f5.piece = Some(Piece::Rook);
+    squares.push(f5);
 
     let _overlay = drawing::start(squares.clone());
 
     for square in &squares {
         square.wait_until_detected().await;
-        println!("{}: {:?}", square.name, square.tlc());
+        println!("{}: {:?}", square.name, square.dlc());
     }
 
     tokio::signal::ctrl_c()

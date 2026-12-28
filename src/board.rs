@@ -7,6 +7,7 @@ pub enum Piece {
     Bishop,
     Knight,
     Pawn,
+    None,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +36,7 @@ struct Coordinates {
 #[derive(Debug, Clone)]
 pub struct Square {
     pub name: String,
+    pub piece: Option<Piece>,
     coordinates: watch::Sender<Option<Coordinates>>,
 }
 
@@ -49,7 +51,11 @@ impl Square {
             "Square must be a name from a1 to h8"
         );
         let (coordinates, _) = watch::channel(None);
-        Self { name, coordinates }
+        Self {
+            name,
+            piece: None,
+            coordinates,
+        }
     }
 
     fn coordinates(&self) -> Coordinates {
