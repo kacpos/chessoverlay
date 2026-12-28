@@ -8,9 +8,9 @@ use board::Square;
 async fn main() {
     let squares = vec![
         Square::new("a1"),
-        Square::new("a2"),
-        Square::new("a3"),
-        Square::new("a4"),
+        Square::new("b2"),
+        Square::new("c3"),
+        Square::new("d4"),
     ];
 
     let _overlay = drawing::start(squares.clone());
