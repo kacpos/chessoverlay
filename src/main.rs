@@ -6,15 +6,13 @@ use board::{Piece, Square};
 
 #[tokio::main]
 async fn main() {
-    let mut squares = vec![];
+    let mut squares = Vec::with_capacity(64);
 
-    let mut a1 = Square::new("a1");
-    a1.piece = Some(Piece::Rook);
-    squares.push(a1);
-
-    let mut f5 = Square::new("f5");
-    f5.piece = Some(Piece::Rook);
-    squares.push(f5);
+    for rank in 1..=8 {
+        for file in b'a'..=b'h' {
+            squares.push(Square::new(&format!("{}{}", file as char, rank)));
+        }
+    }
 
     let _overlay = drawing::start(squares.clone());
 

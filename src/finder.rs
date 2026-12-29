@@ -1,4 +1,5 @@
 use image::RgbaImage;
+use image::imageops::FilterType;
 use libwayshot::WayshotConnection;
 
 /// Find the first matching pixel in the screenshots of the available outputs.
@@ -198,6 +199,10 @@ pub fn start_motion_test(output: String, image_size: (u32, u32)) -> Receiver<Opt
         }
     });
     receiver
+}
+
+pub fn get_piece_at_square() {
+
 }
 
 #[cfg(test)]
